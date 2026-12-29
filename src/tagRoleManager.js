@@ -1,6 +1,7 @@
 const { PermissionFlagsBits } = require("discord.js");
 const config = require("./config");
 const { sendDiscordLog } = require("./logger");
+const { isMemberProtected, logBlockedRoleAssignment } = require("./roleProtectionManager");
 
 let client = null;
 let listenersAttached = false;
@@ -295,6 +296,19 @@ async function reconcileMemberTagRole(member, rawUserPayload = null, options = {
         const userLabel = member.user?.tag || rawUserPayload?.username || userId;
 
         if (shouldHaveRole && !hasRole) {
+            if (isMemberProtected(member)) {
+                logWarn(`Atribuição do cargo de tag bloqueada para ${userLabel} (${userId}): usuário protegido.`);
+                if (!options.silentLog) {
+                    logBlockedRoleAssignment(client, {
+                        executor: null,
+                        targetMember: member,
+                        role,
+                        source: "Sistema automático de cargo por tag"
+                    }).catch(() => {});
+                }
+                return { changed: false };
+            }
+
             await member.roles.add(
                 role.id,
                 `Tag do servidor ativada no perfil (${evaluation.tag || tagCfg.targetIdentityGuildId})`
