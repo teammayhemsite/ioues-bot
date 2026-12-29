@@ -58,6 +58,35 @@ module.exports = {
     antTigreNoticeChannelId: env("ANTTIGRE_CHANNEL_ID", "1559996459603075212"),
 
     // ==========================================
+    // SISTEMA CENTRALIZADO DE LOGS DE MODERAÇÃO / PROTEÇÃO / VÍDEOS
+    // ==========================================
+    moderationLogChannelId: env("MODERATION_LOG_CHANNEL_ID", "1352059649829896232"),
+
+    // Cargos com permissão especial para usar /setcargo (sem precisar de ManageRoles/Administrator)
+    setCargoSpecialRoleIds: (() => {
+        const fromEnv = envList("SETCARGO_SPECIAL_ROLE_IDS");
+        return fromEnv.length > 0
+            ? fromEnv
+            : ["1309337004387078235", "1555724147773145128", "1562280082024702052"];
+    })(),
+
+    // ==========================================
+    // CANAL RESTRITO EXCLUSIVAMENTE A VÍDEOS
+    // ==========================================
+    videoOnly: {
+        channelId: env("VIDEO_ONLY_CHANNEL_ID", "1305601542124081234"),
+        notifyChannelId: env("VIDEO_ONLY_NOTIFY_CHANNEL_ID", "1559996459603075212")
+    },
+
+    // ==========================================
+    // SISTEMA DE PROTEÇÃO DE CARGOS
+    // ==========================================
+    roleProtection: {
+        channelId: env("PROTECTION_CHANNEL_ID", "1553917380269445210"),
+        roleId: env("PROTECTION_ROLE_ID", "1587431936119275733")
+    },
+
+    // ==========================================
     // SISTEMA AUTOMÁTICO DE CARGO POR TAG DO SERVIDOR (PRIMARY GUILD)
     // ==========================================
     // ID do servidor onde o cargo será gerenciado (reutiliza GUILD_ID ou permite definir TAG_GUILD_ID separado)
