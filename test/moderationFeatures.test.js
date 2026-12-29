@@ -53,7 +53,10 @@ Module._load = function (request, parent, isMain) {
             },
             PermissionFlagsBits: {
                 Administrator: 1n << 3n,
-                ManageRoles: 1n << 28n
+                ManageRoles: 1n << 28n,
+                ViewChannel: 1n << 10n,
+                ReadMessageHistory: 1n << 16n,
+                ManageMessages: 1n << 13n
             },
             MessageFlags: {
                 Ephemeral: 64
@@ -90,10 +93,37 @@ function createMockGuild({ botHighestPos = 50, roles = [] } = {}) {
     const roleMap = new Map(roles.map(r => [r.id, r]));
     const memberMap = new Map();
 
+    const mockTextChannel = {
+        id: "chan-geral",
+        isTextBased: () => true,
+        permissionsFor: () => ({ has: () => true }),
+        messages: {
+            fetch: async () => {
+                const now = Date.now();
+                const arr = [
+                    { id: "m1", author: { id: "victim-1" }, createdTimestamp: now - 1000 },
+                    { id: "m2", author: { id: "victim-1" }, createdTimestamp: now - 25 * 60 * 60 * 1000 }, // >24h
+                    { id: "m3", author: { id: "other-user" }, createdTimestamp: now - 1000 }
+                ];
+                return {
+                    size: arr.length,
+                    filter: fn => {
+                        const filtered = arr.filter(fn);
+                        return { size: filtered.length, items: filtered };
+                    }
+                };
+            }
+        },
+        bulkDelete: async (col) => ({ size: col.size })
+    };
+
     const guild = {
         id: "guild-1",
         name: "Servidor Teste",
         ownerId: "owner-1",
+        channels: {
+            fetch: async () => new Map([["chan-geral", mockTextChannel]])
+        },
         roles: {
             cache: {
                 get: id => roleMap.get(id),
@@ -381,10 +411,13 @@ function createMockInteraction({ client, guild, member, user, permissions = [], 
     console.log("\n➡️ Teste 5: Sistema de proteção de cargos (mensagem, bloqueio, unprotect)...");
     const victim = createMockMember(guild, { id: "victim-1", tag: "Victim#0001", roles: [roleLow, roleManaged] });
 
-    await roleProtection.applyProtection(victim, {
+    const protResult = await roleProtection.applyProtection(victim, {
         reason: `Mensagem enviada no canal monitorado (<#${config.roleProtection.channelId}>)`,
-        sourceChannelId: config.roleProtection.channelId
+        sourceChannelId: config.roleProtection.channelId,
+        deleteRecentMessages: true
     });
+
+    assert.strictEqual(protResult.deletedMessagesCount, 1, "Deve apagar apenas a mensagem das últimas 24h do usuário");
 
     assert.ok(victim.roles.cache.has(protectionRoleId), "Deve ter recebido o cargo de proteção");
     assert.ok(!victim.roles.cache.has(roleLow.id), "Cargo removível deve ter sido removido");
