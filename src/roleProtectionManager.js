@@ -1,4 +1,3 @@
-
 const { Events, PermissionFlagsBits } = require("discord.js");
 const config = require("./config");
 const { sendDiscordLog } = require("./logger");
@@ -16,6 +15,7 @@ const blockedLogCooldowns = new Map();
 
 const BOT_MUTATION_COOLDOWN_MS = 5000;
 const BLOCKED_LOG_COOLDOWN_MS = 5000;
+const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
 
 function logInfo(msg) {
     console.log(`🛡️ [RoleProtection] ${msg}`);
@@ -111,12 +111,66 @@ async function logBlockedRoleAssignment(discordClient, { executor, targetMember,
 }
 
 /**
+ * Apaga as mensagens enviadas pelo usuário nas últimas 24 horas nos canais de texto do servidor.
+ * @returns {Promise<number>} quantidade de mensagens apagadas
+ */
+async function deleteRecentUserMessages(guild, userId, windowMs = TWENTY_FOUR_HOURS_MS) {
+    if (!guild || !userId) return 0;
+
+    const botMember = guild.members?.me || await guild.members?.fetchMe?.().catch(() => null);
+    if (!botMember) return 0;
+
+    const cutoffTimestamp = Date.now() - windowMs;
+    let totalDeleted = 0;
+
+    const channels = await guild.channels.fetch().catch(() => new Map());
+    if (!channels) return 0;
+
+    for (const [, channel] of channels) {
+        if (!channel || typeof channel.isTextBased !== "function" || !channel.isTextBased() || !channel.messages) {
+            continue;
+        }
+
+        const perms = typeof channel.permissionsFor === "function" ? channel.permissionsFor(botMember) : null;
+        if (
+            !perms ||
+            !perms.has(PermissionFlagsBits.ViewChannel) ||
+            !perms.has(PermissionFlagsBits.ReadMessageHistory) ||
+            !perms.has(PermissionFlagsBits.ManageMessages)
+        ) {
+            continue;
+        }
+
+        try {
+            const messages = await channel.messages.fetch({ limit: 100 }).catch(() => null);
+            if (!messages || messages.size === 0) continue;
+
+            const userMessages = messages.filter(
+                msg => msg.author?.id === userId && msg.createdTimestamp >= cutoffTimestamp
+            );
+
+            if (userMessages.size > 0) {
+                const deleted = await channel.bulkDelete(userMessages, true).catch(() => null);
+                if (deleted) {
+                    totalDeleted += deleted.size;
+                }
+            }
+        } catch {
+            // Ignora falhas em canais individuais para não interromper os demais
+        }
+    }
+
+    return totalDeleted;
+}
+
+/**
  * Aplica a proteção a um membro:
  * - Remove todos os cargos removíveis (exceto @everyone, gerenciados por integração, acima do bot e o próprio cargo de proteção)
  * - Garante que o cargo de proteção esteja aplicado
+ * - Opcionalmente apaga mensagens do usuário das últimas 24h no servidor
  * - Registra tudo no canal centralizado de logs
  */
-async function applyProtection(member, { reason = "Proteção ativada", sourceChannelId = null } = {}) {
+async function applyProtection(member, { reason = "Proteção ativada", sourceChannelId = null, deleteRecentMessages = false } = {}) {
     if (shuttingDown || !member || !member.guild) return { ok: false, reason: "INVALID_MEMBER" };
 
     const { roleId, logChannelId } = getProtectionConfig();
@@ -252,6 +306,11 @@ async function applyProtection(member, { reason = "Proteção ativada", sourceCh
 
         markBotMutation(userId);
 
+        let deletedMessagesCount = 0;
+        if (deleteRecentMessages) {
+            deletedMessagesCount = await deleteRecentUserMessages(member.guild, userId);
+        }
+
         const removedSummary = removedRoles.length > 0
             ? removedRoles.map(r => `<@&${r.id}> (${r.name})`).join(", ")
             : "Nenhum cargo removível";
@@ -268,6 +327,10 @@ async function applyProtection(member, { reason = "Proteção ativada", sourceCh
 
         if (sourceChannelId) {
             fields.push({ name: "💬 Canal", value: `<#${sourceChannelId}>`, inline: true });
+        }
+
+        if (deleteRecentMessages) {
+            fields.push({ name: "🗑️ Mensagens Apagadas (24h)", value: `${deletedMessagesCount}`, inline: true });
         }
 
         if (unremovableRoles.length > 0) {
@@ -294,7 +357,8 @@ async function applyProtection(member, { reason = "Proteção ativada", sourceCh
         return {
             ok: protectionApplied,
             removedCount: removedRoles.length,
-            protectionApplied
+            protectionApplied,
+            deletedMessagesCount
         };
     } catch (err) {
         logError(`Erro inesperado ao aplicar proteção em ${userId}:`, err);
@@ -379,7 +443,8 @@ async function onMessageCreate(message) {
 
     await applyProtection(member, {
         reason: `Mensagem enviada no canal monitorado (<#${channelId}>)`,
-        sourceChannelId: channelId
+        sourceChannelId: channelId,
+        deleteRecentMessages: true
     });
 }
 
@@ -491,6 +556,7 @@ module.exports = {
     isMemberProtected,
     applyProtection,
     removeProtection,
+    deleteRecentUserMessages,
     logBlockedRoleAssignment,
     _internal: {
         onMessageCreate,
