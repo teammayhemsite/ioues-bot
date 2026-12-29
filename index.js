@@ -16,6 +16,8 @@ const config = require("./src/config");
 const { sendDiscordLog } = require("./src/logger");
 const { startVoice, stopVoice } = require("./src/voice");
 const { startTagRoleManager, stopTagRoleManager } = require("./src/tagRoleManager");
+const { startVideoOnlyMonitor, stopVideoOnlyMonitor } = require("./src/videoOnlyMonitor");
+const { startRoleProtectionManager, stopRoleProtectionManager } = require("./src/roleProtectionManager");
 const { startTickets, handleComponent, PREFIX: TICKET_PREFIX } = require("./src/tickets");
 const { loadCommands, toPayload } = require("./src/commandLoader");
 const { EPHEMERAL, safeReply } = require("./src/utils/interactions");
@@ -96,7 +98,9 @@ server.listen(PORT, "0.0.0.0", () => {
 const client = new Client({
     intents: [
         GatewayIntentBits.Guilds,
-        GatewayIntentBits.GuildMembers,      // Necessário para moderação e tag do servidor (Server Members Intent)
+        GatewayIntentBits.GuildMembers,      // Necessário para moderação, proteção de cargos e tag do servidor (Server Members Intent)
+        GatewayIntentBits.GuildMessages,     // Necessário para monitorar canal de vídeos e canal de proteção
+        GatewayIntentBits.MessageContent,    // Necessário para ler anexos/conteúdo das mensagens no canal de vídeos (Message Content Intent)
         GatewayIntentBits.GuildVoiceStates   // Necessário para permanência em canal de voz
     ]
 });
@@ -174,7 +178,21 @@ async function onBotReady() {
         console.error("❌ Erro ao iniciar gerenciamento de cargo por tag:", err);
     }
 
-    // 3. Inicia o sistema de tickets (reconciliação de canais, publicação de painel e contadores)
+    // 3. Inicia o monitor do canal exclusivo de vídeos
+    try {
+        startVideoOnlyMonitor(client);
+    } catch (err) {
+        console.error("❌ Erro ao iniciar monitor do canal de vídeos:", err);
+    }
+
+    // 4. Inicia o sistema de proteção de cargos
+    try {
+        startRoleProtectionManager(client);
+    } catch (err) {
+        console.error("❌ Erro ao iniciar sistema de proteção de cargos:", err);
+    }
+
+    // 5. Inicia o sistema de tickets (reconciliação de canais, publicação de painel e contadores)
     try {
         await startTickets(client);
     } catch (err) {
@@ -317,6 +335,8 @@ function shutdown(signal) {
     console.log(`\n🛑 ${signal} recebido. Encerrando com segurança...`);
     try { stopVoice(); } catch {}
     try { stopTagRoleManager(); } catch {}
+    try { stopVideoOnlyMonitor(); } catch {}
+    try { stopRoleProtectionManager(); } catch {}
     try { server.close(); } catch {}
     try { client.destroy(); } catch {}
     setTimeout(() => process.exit(0), 500).unref();
